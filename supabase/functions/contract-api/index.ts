@@ -173,6 +173,55 @@ async function getNhomSpList(admin: SupabaseClient, bu?: string): Promise<string
   return result;
 }
 
+/** Key of a contract item variant in fn_sold_by_fy results: ma_chung plus ma_ncc (null → ""). */
+function soldKey(maChung: string | null, maNcc: string | null): string {
+  return `${maChung ?? ""}\u0000${maNcc ?? ""}`;
+}
+
+/**
+ * Sales per fiscal year of each contract line. A code (ma_chung + ma_ncc) can have several lines
+ * (one per unit price); its sales fill them in order of id, earliest fiscal year first: each line
+ * up to its quantity, the last line also takes the rest. Same rule as so_luong_da_ban in
+ * contract_items_remaining_view. groupOf gives the code's key, soldOf the code's sales by year.
+ */
+function fillLinesByFy(
+  items: any[],
+  groupOf: (it: any) => string,
+  soldOf: (it: any) => Record<number, number> | undefined,
+): Map<any, Record<number, number>> {
+  const groups = new Map<string, any[]>();
+  for (const it of items) {
+    const k = groupOf(it);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k)!.push(it);
+  }
+  const out = new Map<any, Record<number, number>>();
+  for (const lines of groups.values()) {
+    lines.sort((a, b) => a.id - b.id);
+    for (const it of lines) out.set(it, {});
+    const sold = soldOf(lines[0]) || {};
+    let i = 0;
+    let room = lines.length > 1 ? Math.max(Number(lines[0].so_luong_hd) || 0, 0) : Infinity;
+    for (const fy of Object.keys(sold).map(Number).sort((a, b) => a - b)) {
+      let left = Number(sold[fy]) || 0;
+      while (left > 0) {
+        const take = Math.min(left, room);
+        if (take > 0) {
+          const acc = out.get(lines[i])!;
+          acc[fy] = (acc[fy] || 0) + take;
+          left -= take;
+          room -= take;
+        }
+        if (left > 0) {
+          i++;
+          room = i === lines.length - 1 ? Infinity : Math.max(Number(lines[i].so_luong_hd) || 0, 0);
+        }
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * nhom_san_pham of each item code, from dm_vat_tu first, then dm_bo_vat_tu by ma_chung, then
  * dm_bo_vat_tu by ma_bo_vat_tu: some contracts list a kit under its kit code (UL.ADD2) instead of
@@ -389,10 +438,10 @@ async function handleAction(
       if (iErr) return { ok: false, error: iErr.message };
       const nhomMap = await getNhomByMaChung(admin, (items || []).map((it: any) => it.ma_chung));
 
+      // Keyed by variant: one ma_chung can be several items (sizes) with their own ma_ncc.
       const fySold: Record<string, Record<number, number>> = {};
-      for (const r of fySoldRaw || []) {
-        if (!fySold[r.ma_chung]) fySold[r.ma_chung] = {};
-        fySold[r.ma_chung][r.fy] = r.sold;
+      for (const r of (fySoldRaw || []) as any[]) {
+        (fySold[soldKey(r.ma_chung, r.ma_ncc)] ??= {})[r.fy] = Number(r.sold) || 0;
       }
 
       const getFy = (d: string) => { const dt = new Date(d); return dt.getMonth() >= 3 ? dt.getFullYear() : dt.getFullYear() - 1; };
@@ -401,11 +450,16 @@ async function handleAction(
       const fyList: number[] = [];
       for (let y = fyStart; y <= fyEnd; y++) fyList.push(y);
 
+      const lineFy = fillLinesByFy(
+        items || [],
+        (it) => soldKey(it.ma_chung, it.ma_ncc),
+        (it) => fySold[soldKey(it.ma_chung, it.ma_ncc)],
+      );
       const itemsWithFy = (items || []).map((it: any) => ({
         ...it,
         nhom_sp: (it.ma_chung && nhomMap[it.ma_chung]) || null,
         fy_sold: fyList.reduce((acc: Record<string, number>, fy: number) => {
-          acc["fy" + (fy % 100)] = fySold[it.ma_chung]?.[fy] || 0;
+          acc["fy" + (fy % 100)] = lineFy.get(it)?.[fy] || 0;
           return acc;
         }, {}),
       }));
@@ -476,7 +530,7 @@ async function handleAction(
       const chungMap = await getNhomByMaChung(admin, allItems.map((it: any) => it.ma_chung));
       const lookupNhom = (item: any): string => (item.ma_chung && chungMap[item.ma_chung]) || "";
 
-      // Sold quantity per fiscal year, keyed so_hd → ma_chung → fy (same numbers as contract-detail).
+      // Sold quantity per fiscal year, keyed so_hd → variant → fy (same numbers as contract-detail).
       const soHdList = [...new Set(contracts.map((c: any) => c.so_hd).filter(Boolean))] as string[];
       const fySold: Record<string, Record<string, Record<number, number>>> = {};
       const PAGE = 1000; // PostgREST max_rows
@@ -488,7 +542,7 @@ async function handleAction(
             .range(from, from + PAGE - 1);
           if (error) return { ok: false, error: error.message };
           for (const r of (data || []) as any[]) {
-            ((fySold[r.so_hd] ??= {})[r.ma_chung] ??= {})[r.fy] = Number(r.sold) || 0;
+            ((fySold[r.so_hd] ??= {})[soldKey(r.ma_chung, r.ma_ncc)] ??= {})[r.fy] = Number(r.sold) || 0;
           }
           if (!data || data.length < PAGE) break;
         }
@@ -514,10 +568,19 @@ async function handleAction(
       const cMap: Record<string, any> = {};
       for (const c of contracts) cMap[c.ma_hd] = c;
 
+      const lineFy = fillLinesByFy(
+        allItems,
+        (it) => it.ma_hd + "\u0000" + soldKey(it.ma_chung, it.ma_ncc),
+        (it) => {
+          const soHd = cMap[it.ma_hd]?.so_hd;
+          return soHd && it.ma_chung ? fySold[soHd]?.[soldKey(it.ma_chung, it.ma_ncc)] : undefined;
+        },
+      );
+
       const rows = allItems.map((it: any) => {
         const c = cMap[it.ma_hd] || {};
         const span = spans[it.ma_hd];
-        const sold = (c.so_hd && it.ma_chung && fySold[c.so_hd]?.[it.ma_chung]) || {};
+        const sold = lineFy.get(it) || {};
         const fy_sold: Record<string, number> = {};
         for (const fy of fyList) {
           fy_sold["fy" + (fy % 100)] = span && fy >= span[0] && fy <= span[1] ? sold[fy] || 0 : 0;
