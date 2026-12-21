@@ -259,7 +259,7 @@ async function withNhomSp(admin: SupabaseClient, contracts: any[]): Promise<any[
   const items: any[] = [];
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await admin
-      .schema("app_contract").from("contract_items")
+      .schema("app_contract").from("contract_items_all")
       .select("ma_hd, ma_chung")
       .in("ma_hd", contracts.map((c) => c.ma_hd))
       .order("id", { ascending: true })
@@ -281,6 +281,236 @@ async function withNhomSp(admin: SupabaseClient, contracts: any[]): Promise<any[
     nhom_sp_list: [...(byHd[c.ma_hd] ?? [])].sort(),
     has_implant: implantHd.has(c.ma_hd),
   }));
+}
+
+// ─── Bán ngoài HĐ ────────────────────────────────────────────────────────
+const OUTSIDE_LOAI = ["ngoai_hd", "so_hd_chua_co", "khong_so_hd", "khong_ma_chung"] as const;
+type OutsideLoai = (typeof OUTSIDE_LOAI)[number];
+
+/** invoice_adjustments scope of a group, and the actions allowed on it. */
+const OUTSIDE_RULES: Record<OutsideLoai, { scope: string; actions: string[] }> = {
+  ngoai_hd: { scope: "contract_code", actions: ["add_item", "to_item", "to_contract", "ignore"] },
+  so_hd_chua_co: { scope: "so_hd", actions: ["to_contract", "pending_contract", "ignore"] },
+  khong_so_hd: { scope: "customer", actions: ["to_contract", "ignore"] },
+  khong_ma_chung: { scope: "contract_text", actions: ["to_item", "ignore"] },
+};
+
+/** Reads every row of a query, past PostgREST's 1000-row cap. */
+async function readAll(query: (from: number, to: number) => any): Promise<any[]> {
+  const PAGE = 1000;
+  const out: any[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await query(from, from + PAGE - 1);
+    if (error) throw new Error(error.message);
+    out.push(...(data || []));
+    if (!data || data.length < PAGE) break;
+  }
+  return out;
+}
+
+/** A line telling the admin what to check first in a group. */
+function outsideHint(loai: string, g: any): string {
+  const n = Number(g.so_sp_hd) || 0;
+  const nKh = Number(g.so_hd_cua_kh) || 0;
+  if (loai === "ngoai_hd") {
+    return n <= 5 ? `HĐ chỉ có ${n} sản phẩm: có thể nhập thiếu` : `Mã chưa có trong ${n} sản phẩm của HĐ`;
+  }
+  if (loai === "so_hd_chua_co") {
+    const pl = /^PL\s*0*(\d+)/i.exec(String(g.so_hd || "").trim());
+    if (pl) return `Phụ lục ${pl[1]}: HĐ gốc chưa có trong danh sách`;
+    return nKh ? `Khách có ${nKh} HĐ trong danh sách` : "Khách chưa có HĐ nào trong danh sách";
+  }
+  if (loai === "khong_so_hd") {
+    if (String(g.ma_kh || "").toUpperCase().startsWith("KL")) return "Khách lẻ: thường là bán không theo HĐ";
+    return nKh ? `Khách có ${nKh} HĐ trong danh sách` : "Khách chưa có HĐ nào trong danh sách";
+  }
+  return /dịch vụ/i.test(String(g.san_pham || "")) ? "Dịch vụ: thường không tính vào HĐ" : "Dòng không có mã chung";
+}
+
+async function contractsByMaHd(admin: SupabaseClient, maHds: (string | null)[]): Promise<Record<string, any>> {
+  const list = [...new Set(maHds.filter(Boolean))] as string[];
+  const out: Record<string, any> = {};
+  for (let i = 0; i < list.length; i += 100) {
+    const { data } = await admin
+      .schema("app_contract").from("contract_contracts")
+      .select("ma_hd, so_hd, ma_kh, ten_kh, ngay_ky, thoi_han, mien")
+      .in("ma_hd", list.slice(i, i + 100));
+    for (const c of data || []) out[c.ma_hd] = c;
+  }
+  return out;
+}
+
+async function handleOutside(action: string, payload: any, session: Session, admin: SupabaseClient) {
+  const loai = payload.loai as OutsideLoai;
+  if (["outside-groups", "outside-group-detail", "outside-adjust"].includes(action) && !OUTSIDE_LOAI.includes(loai)) {
+    return { ok: false, error: "loai không hợp lệ" };
+  }
+
+  switch (action) {
+    case "outside-summary": {
+      const [{ data: sum, error }, { data: adj, error: aErr }, { data: last }] = await Promise.all([
+        admin.rpc("fn_outside_summary"),
+        admin.schema("app_contract").from("invoice_adjustments").select("action").is("deleted_at", null),
+        admin.schema("app_contract").from("hoa_don_bovattu").select("ngay_tai_lieu").order("ngay_tai_lieu", { ascending: false }).limit(1),
+      ]);
+      if (error || aErr) return { ok: false, error: (error || aErr)!.message };
+      const decided = { adjusted: 0, ignored: 0 };
+      for (const a of (adj || []) as any[]) {
+        if (a.action === "ignore") decided.ignored++;
+        else decided.adjusted++;
+      }
+      return { ok: true, categories: sum || [], decided, last_invoice_date: last?.[0]?.ngay_tai_lieu ?? null };
+    }
+
+    case "outside-groups": {
+      const { search = "", sort = "money", page = 1, page_size = 20 } = payload;
+      const groups = await readAll((from, to) => admin.rpc("fn_outside_groups", { p_loai: loai }).range(from, to));
+      const words = String(search).toLowerCase().split(/\s+/).filter(Boolean);
+      const shown = groups
+        .filter((g) => {
+          if (!words.length) return true;
+          const text = [g.so_hd, g.ma_hd, g.ma_hd_hoa_don, g.ma_kh, g.ten_kh, g.ma_chung, g.san_pham, g.nhom_san_pham, g.key1, g.key2]
+            .filter(Boolean).join(" ").toLowerCase();
+          return words.every((w) => text.includes(w));
+        })
+        .sort((a, b) =>
+          sort === "recent"
+            ? String(b.den_ngay).localeCompare(String(a.den_ngay)) || Number(b.tong_gia_ban) - Number(a.tong_gia_ban)
+            : Number(b.tong_gia_ban) - Number(a.tong_gia_ban));
+      const rows = shown.slice((page - 1) * page_size, page * page_size);
+      const cMap = await contractsByMaHd(admin, rows.map((g) => g.ma_hd));
+      return {
+        ok: true,
+        total: shown.length,
+        data: rows.map((g) => ({ ...g, contract: g.ma_hd ? cMap[g.ma_hd] ?? null : null, hint: outsideHint(loai, g) })),
+      };
+    }
+
+    case "outside-group-detail": {
+      const { key1, key2 = "" } = payload;
+      if (!key1) return { ok: false, error: "missing key1" };
+      const lines = await readAll((from, to) =>
+        admin.schema("app_contract").from("invoice_lines_eff")
+          .select("id, ngay_tai_lieu, so_tai_lieu, so_eo, so_hd, ma_hd_hoa_don, ma_kh, ten_kh, ma_chung, ma_vat_tu, san_pham, ten_vat_tu, don_vi, so_luong, tong_gia_ban, ten_nhan_vien, ma_hd_eff")
+          .eq("loai", loai).eq("key1", key1).eq("key2", key2).is("da_xu_ly", null)
+          .order("ngay_tai_lieu", { ascending: false }).order("id", { ascending: true })
+          .range(from, to));
+      const maHd = loai === "ngoai_hd" || loai === "khong_ma_chung" ? key1 : null;
+      const maKh = lines[0]?.ma_kh ?? null;
+      const [contract, items, candidates] = await Promise.all([
+        maHd
+          ? admin.schema("app_contract").from("contract_contracts").select("ma_hd, so_hd, ma_kh, ten_kh, ngay_ky, thoi_han, mien").eq("ma_hd", maHd).maybeSingle()
+          : Promise.resolve({ data: null }),
+        maHd
+          ? admin.schema("app_contract").from("contract_items_remaining_view").select("id, ma_chung, ma_ncc, ten_hang_hoa, so_luong_hd, so_luong_con_lai, don_gia").eq("ma_hd", maHd).order("id", { ascending: true })
+          : Promise.resolve({ data: [] }),
+        maKh
+          ? admin.schema("app_contract").from("contract_contracts").select("ma_hd, so_hd, ngay_ky, thoi_han").eq("ma_kh", maKh).order("ngay_ky", { ascending: false, nullsFirst: false }).limit(30)
+          : Promise.resolve({ data: [] }),
+      ]);
+      return {
+        ok: true,
+        lines,
+        contract: (contract as any).data ?? null,
+        items: (items as any).data ?? [],
+        candidates: ((candidates as any).data ?? []).filter((c: any) => c.ma_hd !== maHd),
+      };
+    }
+
+    case "outside-adjust": {
+      const { key1, key2 = "", note } = payload;
+      const act = String(payload.action || "");
+      const rule = OUTSIDE_RULES[loai];
+      if (!key1) return { ok: false, error: "missing key1" };
+      if (!rule.actions.includes(act)) return { ok: false, error: "Cách điều chỉnh không hợp lệ" };
+
+      const row: Record<string, unknown> = {
+        scope: rule.scope, key1, key2, action: act,
+        note: String(note ?? "").trim() || null, created_by: session.username,
+      };
+
+      if (act === "to_contract") {
+        const { data: target } = await admin.schema("app_contract").from("contract_contracts")
+          .select("ma_hd").eq("ma_hd", String(payload.target_ma_hd || "")).maybeSingle();
+        if (!target) return { ok: false, error: "Không tìm thấy hợp đồng đích" };
+        if (loai === "ngoai_hd" && target.ma_hd === key1) return { ok: false, error: "Hợp đồng đích trùng hợp đồng hiện tại" };
+        row.target_ma_hd = target.ma_hd;
+      } else if (act === "to_item") {
+        const { data: item } = await admin.schema("app_contract").from("contract_items_all")
+          .select("ma_chung, ma_ncc").eq("id", Number(payload.target_item_id)).eq("ma_hd", key1).maybeSingle();
+        if (!item?.ma_chung) return { ok: false, error: "Không tìm thấy sản phẩm trong hợp đồng" };
+        row.target_ma_chung = item.ma_chung;
+        row.target_ma_ncc = item.ma_ncc;
+      } else if (act === "add_item") {
+        const sl = Number(payload.so_luong);
+        if (!(sl > 0)) return { ok: false, error: "Nhập SL thầu lớn hơn 0" };
+        const dg = Number(payload.don_gia);
+        row.so_luong = sl;
+        row.don_gia = Number.isFinite(dg) && dg >= 0 ? dg : 0;
+        row.ten_hang_hoa = String(payload.ten_hang_hoa ?? "").trim() || null;
+        row.target_ma_ncc = String(payload.ma_ncc ?? "").trim() || null;
+      }
+
+      // A customer's invoices without so_hd: only the invoices listed now, unless the rule is to
+      // take the customer's later invoices too.
+      let rows: Record<string, unknown>[] = [row];
+      if (loai === "khong_so_hd" && !payload.apply_future) {
+        const lines = await readAll((from, to) =>
+          admin.schema("app_contract").from("invoice_lines_eff").select("so_tai_lieu")
+            .eq("loai", loai).eq("key1", key1).is("da_xu_ly", null).range(from, to));
+        const invoices = [...new Set(lines.map((l) => l.so_tai_lieu).filter(Boolean))] as string[];
+        if (!invoices.length) return { ok: false, error: "Nhóm không còn hóa đơn nào" };
+        rows = invoices.map((so) => ({ ...row, scope: "invoice", key1: so, key2: "" }));
+      }
+
+      const { error } = await admin.schema("app_contract").from("invoice_adjustments").insert(rows);
+      if (error) {
+        if (error.code === "23505") return { ok: false, error: "Nhóm này đã có điều chỉnh. Hoàn tác điều chỉnh cũ trước." };
+        return { ok: false, error: error.message };
+      }
+      return { ok: true, saved: rows.length };
+    }
+
+    case "outside-adjustments": {
+      const ignored = payload.status === "ignored";
+      let q = admin.schema("app_contract").from("invoice_adjustments").select("*").is("deleted_at", null);
+      q = ignored ? q.eq("action", "ignore") : q.neq("action", "ignore");
+      const { data, error } = await q.order("created_at", { ascending: false }).limit(1000);
+      if (error) return { ok: false, error: error.message };
+      const rows = (data || []) as any[];
+      const cMap = await contractsByMaHd(admin, [
+        ...rows.filter((r) => r.scope === "contract_code" || r.scope === "contract_text").map((r) => r.key1),
+        ...rows.map((r) => r.target_ma_hd),
+      ]);
+      const khIds = [...new Set(rows.filter((r) => r.scope === "customer").map((r) => r.key1))];
+      const khMap: Record<string, string> = {};
+      if (khIds.length) {
+        const { data: kh } = await admin.schema("shared").from("dm_khach_hang").select("customer_id, customer_name").in("customer_id", khIds);
+        for (const k of kh || []) khMap[k.customer_id] = k.customer_name;
+      }
+      return {
+        ok: true,
+        data: rows.map((r) => ({
+          ...r,
+          contract: cMap[r.key1] ?? null,
+          target_contract: r.target_ma_hd ? cMap[r.target_ma_hd] ?? null : null,
+          ten_kh: khMap[r.key1] ?? null,
+        })),
+      };
+    }
+
+    case "outside-undo": {
+      const id = Number(payload.id);
+      if (!id) return { ok: false, error: "missing id" };
+      const { data, error } = await admin.schema("app_contract").from("invoice_adjustments")
+        .update({ deleted_at: new Date().toISOString(), deleted_by: session.username })
+        .eq("id", id).is("deleted_at", null).select("id");
+      if (error) return { ok: false, error: error.message };
+      if (!data?.length) return { ok: false, error: "Điều chỉnh không còn hiệu lực" };
+      return { ok: true };
+    }
+  }
+  return { ok: false, error: "unknown action" };
 }
 
 // ─── Action dispatch ─────────────────────────────────────────────────────
@@ -487,7 +717,7 @@ async function handleAction(
       if (!contract.so_hd) return { ok: true, so_hd: null, lines: [] };
 
       const { data: items, error: iErr } = await admin
-        .schema("app_contract").from("contract_items")
+        .schema("app_contract").from("contract_items_all")
         .select("ma_chung")
         .eq("ma_hd", ma_hd);
       if (iErr) return { ok: false, error: iErr.message };
@@ -510,6 +740,19 @@ async function handleAction(
       }
 
       return { ok: true, so_hd: contract.so_hd, lines };
+    }
+
+    // ── Bán ngoài HĐ (admin only) ────────────────────────────────────────
+    // Invoice lines that count for no contract item, grouped as invoice_adjustments keys them
+    // (migration 022), and the adjustments an admin records for the groups.
+    case "outside-summary":
+    case "outside-groups":
+    case "outside-group-detail":
+    case "outside-adjust":
+    case "outside-adjustments":
+    case "outside-undo": {
+      if (perm.role !== "admin") return { ok: false, error: "Chỉ admin dùng được chức năng này" };
+      return await handleOutside(action, payload || {}, session, admin);
     }
 
     // ── export-contracts ─────────────────────────────────────────────────

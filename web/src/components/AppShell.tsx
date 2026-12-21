@@ -11,7 +11,12 @@ export type ModuleId = "thau" | "hop-dong";
 
 const MODULES: Record<
   ModuleId,
-  { title: string; label: string; filterKeys: string[]; tabs: { href: string; label: string }[] }
+  {
+    title: string;
+    label: string;
+    filterKeys: string[];
+    tabs: { href: string; label: string; adminOnly?: boolean }[];
+  }
 > = {
   thau: {
     title: "KẾT QUẢ THẦU",
@@ -29,6 +34,7 @@ const MODULES: Record<
     tabs: [
       { href: "/hop-dong/", label: "Tổng quan" },
       { href: "/hop-dong/danh-sach/", label: "Danh sách hợp đồng" },
+      { href: "/hop-dong/ngoai-hd/", label: "Bán ngoài HĐ", adminOnly: true },
     ],
   },
 };
@@ -53,7 +59,8 @@ export function AppShell({
   children,
 }: {
   module: ModuleId;
-  filters: React.ReactNode;
+  /** The page's filter row; none hides the row. */
+  filters?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const [nonce, setNonce] = useState(0);
@@ -73,7 +80,7 @@ function Shell({
   children,
 }: {
   module: ModuleId;
-  filters: React.ReactNode;
+  filters?: React.ReactNode;
   onReload: () => void;
   children: React.ReactNode;
 }) {
@@ -150,13 +157,15 @@ function Shell({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 border-t border-slate-100 px-6 py-2">
-          <span className="pl-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Lọc</span>
-          {filters}
-        </div>
+        {filters && (
+          <div className="flex flex-wrap items-center gap-2.5 border-t border-slate-100 px-6 py-2">
+            <span className="pl-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Lọc</span>
+            {filters}
+          </div>
+        )}
 
         <nav className="flex items-center gap-1 border-t border-slate-100 px-6">
-          {m.tabs.map((t) => (
+          {m.tabs.filter((t) => !t.adminOnly || user.role === "admin").map((t) => (
             <Link
               key={t.href}
               href={`${t.href}${filterQuery ? `?${filterQuery}` : ""}`}
