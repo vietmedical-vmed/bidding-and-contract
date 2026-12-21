@@ -58,6 +58,10 @@ function OutsideView() {
   const status: Status = rawStatus === "adjusted" || rawStatus === "ignored" ? rawStatus : "open";
   const q = params.get("q") ?? "";
   const sort = params.get("sort") === "recent" ? "recent" : "money";
+  const rawHl = params.get("hl");
+  const validity = rawHl === "con_han" || rawHl === "het_han" ? rawHl : "";
+  // Only these categories have a contract whose term can be shown and filtered on.
+  const hasContract = loai === "ngoai_hd" || loai === "khong_ma_chung";
   const page = Math.max(1, Number(params.get("page")) || 1);
   // Bumped after a save or an undo, so every list reloads.
   const [version, setVersion] = useState(0);
@@ -153,14 +157,27 @@ function OutsideView() {
             <option value="recent">Hóa đơn mới nhất</option>
           </select>
         )}
+        {status === "open" && hasContract && (
+          <select
+            aria-label="Hiệu lực hợp đồng"
+            value={validity}
+            onChange={(e) => router.push(withParams({ hl: e.target.value || undefined }))}
+            className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[13px] text-slate-700"
+          >
+            <option value="">Hiệu lực HĐ: tất cả</option>
+            <option value="con_han">HĐ còn hạn</option>
+            <option value="het_han">HĐ hết hạn</option>
+          </select>
+        )}
       </div>
 
       {status === "open" ? (
         <OpenGroups
-          key={`${loai}|${q}|${sort}|${page}`}
+          key={`${loai}|${q}|${sort}|${hasContract ? validity : ""}|${page}`}
           loai={loai}
           q={q}
           sort={sort}
+          validity={hasContract ? validity : ""}
           page={page}
           version={version}
           withParams={withParams}
@@ -179,6 +196,7 @@ function OpenGroups({
   loai,
   q,
   sort,
+  validity,
   page,
   version,
   withParams,
@@ -187,6 +205,7 @@ function OpenGroups({
   loai: OutsideLoai;
   q: string;
   sort: string;
+  validity: string;
   page: number;
   version: number;
   withParams: (c: Record<string, string | undefined>) => string;
@@ -195,7 +214,7 @@ function OpenGroups({
   const cat = OUTSIDE_CATEGORIES.find((c) => c.loai === loai)!;
   const list = useApi<OutsideGroups>(
     "outside-groups",
-    { loai, search: q, sort, page, page_size: PAGE_SIZE, v: version },
+    { loai, search: q, sort, validity, page, page_size: PAGE_SIZE, v: version },
     "contract",
   );
   const [selKey, setSelKey] = useState<string | null>(null);
@@ -203,8 +222,6 @@ function OpenGroups({
   const keyOf = (g: OutsideGroup) => `${g.key1}\u0000${g.key2}`;
   const sel = rows.find((g) => keyOf(g) === selKey) ?? rows[0] ?? null;
   const pages = list.data ? Math.max(1, Math.ceil(list.data.total / PAGE_SIZE)) : 1;
-
-  // Only these categories have a contract whose term can be shown.
   const hasContract = loai === "ngoai_hd" || loai === "khong_ma_chung";
 
   if (!list.data) return <LoadingBlock error={list.error} />;
@@ -215,29 +232,29 @@ function OpenGroups({
       <section className="min-w-0 flex-[999_1_640px] overflow-hidden rounded-lg border border-slate-200 bg-white">
         {list.loading && <RefreshingBar />}
         <div className="scroll-shadow overflow-x-auto">
-          <table className="w-full min-w-[960px] border-collapse text-[13px]">
+          <table className="w-full table-fixed border-collapse text-[13px]">
             <thead>
               <tr className="bg-slate-50">
-                <th className={`${th} w-[24%] text-left`}>{cat.col1}</th>
-                <th className={`${th} w-[22%] text-left`}>{cat.col2}</th>
-                {hasContract && <th className={`${th} text-left`}>Hiệu lực HĐ</th>}
-                <th className={`${th} text-right`}>Hóa đơn</th>
-                <th className={`${th} text-right`}>SL</th>
-                <th className={`${th} text-right`}>Thành tiền</th>
-                <th className={`${th} w-[20%] text-left`}>Gợi ý kiểm tra</th>
+                <th className={`${th} w-[23%] text-left`}>{cat.col1}</th>
+                <th className={`${th} w-[21%] text-left`}>{cat.col2}</th>
+                {hasContract && <th className={`${th} w-[12%] text-left`}>Hiệu lực HĐ</th>}
+                <th className={`${th} w-[7%] text-right`}>Hóa đơn</th>
+                <th className={`${th} w-[7%] text-right`}>SL</th>
+                <th className={`${th} w-[10%] text-right`}>Thành tiền</th>
+                <th className={`${th} text-left`}>Gợi ý kiểm tra</th>
               </tr>
             </thead>
             <tbody>
               {rows.length === 0 && (
                 <tr>
                   <td colSpan={hasContract ? 7 : 6} className="px-3 py-10 text-center text-slate-400">
-                    {q ? "Không có nhóm nào khớp từ khóa" : "Không còn nhóm nào cần xử lý"}
+                    {q || validity ? "Không có nhóm nào khớp bộ lọc" : "Không còn nhóm nào cần xử lý"}
                   </td>
                 </tr>
               )}
               {rows.map((g) => {
                 const on = sel && keyOf(g) === keyOf(sel);
-                const [c1, c1s, c2, c2s] = groupCells(g);
+                const [c1, mid, c1s, c2, c2s] = groupCells(g);
                 const td = `border-b border-slate-100 px-3 py-2 align-top ${on ? "bg-blue-50" : ""}`;
                 return (
                   <tr key={keyOf(g)} onClick={() => setSelKey(keyOf(g))} className="cursor-pointer hover:bg-blue-50/50">
@@ -245,10 +262,11 @@ function OpenGroups({
                       <button type="button" className="text-left font-semibold break-all text-slate-900">
                         {c1}
                       </button>
-                      <div className="mt-0.5 text-[12px] text-slate-500">{c1s}</div>
+                      {mid && <div className="mt-0.5 text-[12px] font-medium text-slate-600">{mid}</div>}
+                      <div className="mt-0.5 text-[12px] break-words text-slate-500">{c1s}</div>
                     </td>
                     <td className={td}>
-                      <div className="text-slate-900">{c2}</div>
+                      <div className="break-words text-slate-900">{c2}</div>
                       <div className="mt-0.5 text-[12px] text-slate-500">{c2s}</div>
                     </td>
                     {hasContract && (
@@ -260,7 +278,7 @@ function OpenGroups({
                     <td className={`${td} text-right tabular-nums`}>{fmtInt(Number(g.so_luong))}</td>
                     <td className={`${td} whitespace-nowrap text-right font-semibold tabular-nums`}>{fmtShortMoney(g.tong_gia_ban)}</td>
                     <td className={td}>
-                      <span className="inline-block rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[12px] leading-snug text-amber-800">
+                      <span className="inline-block max-w-full rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[12px] leading-snug break-words whitespace-normal text-amber-800">
                         {g.hint}
                       </span>
                     </td>
@@ -297,7 +315,7 @@ function ContractValidity({ group }: { group: OutsideGroup }) {
   const expired = end < today;
   const soldAfter = !!group.den_ngay && group.den_ngay.slice(0, 10) > end;
   return (
-    <div className="whitespace-nowrap">
+    <div>
       <Badge tone={expired ? "grey" : "blue"}>{expired ? "Hết hạn" : "Còn hạn"}</Badge>
       <div className="mt-0.5 text-[12px] text-slate-500">
         {expired ? "" : "đến "}
@@ -312,22 +330,27 @@ function ContractValidity({ group }: { group: OutsideGroup }) {
   );
 }
 
-/** Title and subtitle of a group's two first columns. */
-function groupCells(g: OutsideGroup): [string, string, string, string] {
+/**
+ * The group's two first columns: title, a middle line (the hospital code, between the contract
+ * number and the hospital name), subtitle; then the second column's title and subtitle.
+ */
+function groupCells(g: OutsideGroup): [string, string, string, string, string] {
+  const maKh = g.contract?.ma_kh || g.ma_kh || "";
   switch (g.loai) {
     case "ngoai_hd":
       return [
         g.contract?.so_hd || g.so_hd || g.key1,
+        maKh,
         g.contract?.ten_kh || g.ten_kh || "",
         g.san_pham || "—",
         `${g.ma_chung ?? ""}${g.nhom_san_pham ? ` · ${g.nhom_san_pham}` : ""}`,
       ];
     case "so_hd_chua_co":
-      return [g.key1, g.ma_hd_hoa_don ? `Mã HĐ trên hóa đơn: ${g.ma_hd_hoa_don}` : "", g.ten_kh || "—", g.ma_kh || ""];
+      return [g.key1, "", g.ma_hd_hoa_don ? `Mã HĐ trên hóa đơn: ${g.ma_hd_hoa_don}` : "", g.ten_kh || "—", g.ma_kh || ""];
     case "khong_so_hd":
-      return [g.ten_kh || g.key1, g.key1, g.san_pham || "—", g.nhom_san_pham || ""];
+      return [g.ten_kh || g.key1, "", g.key1, g.san_pham || "—", g.nhom_san_pham || ""];
     default:
-      return [g.contract?.so_hd || g.so_hd || g.key1, g.contract?.ten_kh || g.ten_kh || "", g.key2 || "—", "Không có mã chung"];
+      return [g.contract?.so_hd || g.so_hd || g.key1, maKh, g.contract?.ten_kh || g.ten_kh || "", g.key2 || "—", "Không có mã chung"];
   }
 }
 
@@ -335,7 +358,7 @@ function DetailPanel({ group, onSaved }: { group: OutsideGroup; onSaved: () => v
   const cat = OUTSIDE_CATEGORIES.find((c) => c.loai === group.loai)!;
   const detail = useApi<OutsideDetail>("outside-group-detail", { loai: group.loai, key1: group.key1, key2: group.key2 }, "contract");
   const d = detail.data;
-  const [c1, c1s, c2, c2s] = groupCells(group);
+  const [c1, , c1s, c2, c2s] = groupCells(group);
 
   const invoices = useMemo(() => {
     const map = new Map<string, { so: string; date: string | null; qty: number; money: number }>();

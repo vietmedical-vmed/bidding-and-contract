@@ -363,22 +363,30 @@ async function handleOutside(action: string, payload: any, session: Session, adm
     }
 
     case "outside-groups": {
-      const { search = "", sort = "money", page = 1, page_size = 20 } = payload;
+      const { search = "", sort = "money", validity = "", page = 1, page_size = 20 } = payload;
       const groups = await readAll((from, to) => admin.rpc("fn_outside_groups", { p_loai: loai }).range(from, to));
+      // Contracts of every group: the validity filter needs their end dates.
+      const cMap = await contractsByMaHd(admin, groups.map((g) => g.ma_hd));
+      const today = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10); // Vietnam day
+      const isExpired = (g: any) => {
+        const end = cMap[g.ma_hd]?.thoi_han;
+        return end ? String(end).slice(0, 10) < today : null;
+      };
       const words = String(search).toLowerCase().split(/\s+/).filter(Boolean);
       const shown = groups
         .filter((g) => {
-          if (!words.length) return true;
           const text = [g.so_hd, g.ma_hd, g.ma_hd_hoa_don, g.ma_kh, g.ten_kh, g.ma_chung, g.san_pham, g.nhom_san_pham, g.key1, g.key2]
             .filter(Boolean).join(" ").toLowerCase();
-          return words.every((w) => text.includes(w));
+          if (!words.every((w) => text.includes(w))) return false;
+          if (validity === "con_han") return isExpired(g) === false;
+          if (validity === "het_han") return isExpired(g) === true;
+          return true;
         })
         .sort((a, b) =>
           sort === "recent"
             ? String(b.den_ngay).localeCompare(String(a.den_ngay)) || Number(b.tong_gia_ban) - Number(a.tong_gia_ban)
             : Number(b.tong_gia_ban) - Number(a.tong_gia_ban));
       const rows = shown.slice((page - 1) * page_size, page * page_size);
-      const cMap = await contractsByMaHd(admin, rows.map((g) => g.ma_hd));
       return {
         ok: true,
         total: shown.length,
