@@ -467,6 +467,51 @@ async function handleAction(
       return { ok: true, contract, items: itemsWithFy, fy_list: fyList.map(y => ({ fy: y, label: "FY" + (y % 100) })) };
     }
 
+    // ── contract-invoices ────────────────────────────────────────────────
+    // Invoice lines sold under a contract: hoa_don_bovattu rows with the contract's so_hd, the key
+    // the sold quantities use. in_contract is false for a line whose ma_chung is not one of the
+    // contract's items: such a line counts in no item's "Đã bán".
+    case "contract-invoices": {
+      const { ma_hd } = payload || {};
+      if (!ma_hd) return { ok: false, error: "missing ma_hd" };
+
+      const { data: contract, error: cErr } = await admin
+        .schema("app_contract").from("contract_contracts")
+        .select("ma_hd, so_hd, mien")
+        .eq("ma_hd", ma_hd)
+        .maybeSingle();
+      if (cErr || !contract) return { ok: false, error: cErr?.message || "not_found" };
+      if (perm.filterMien && !perm.filterMien.includes(contract.mien)) {
+        return { ok: false, error: "no permission" };
+      }
+      if (!contract.so_hd) return { ok: true, so_hd: null, lines: [] };
+
+      const { data: items, error: iErr } = await admin
+        .schema("app_contract").from("contract_items")
+        .select("ma_chung")
+        .eq("ma_hd", ma_hd);
+      if (iErr) return { ok: false, error: iErr.message };
+      const itemCodes = new Set((items || []).map((it: any) => it.ma_chung).filter(Boolean));
+
+      const PAGE = 1000; // PostgREST max_rows
+      const lines: any[] = [];
+      for (let from = 0; ; from += PAGE) {
+        const { data, error } = await admin
+          .schema("app_contract").from("hoa_don_bovattu")
+          .select("id, ngay_tai_lieu, so_tai_lieu, so_eo, ma_chung, ma_vat_tu, san_pham, ten_vat_tu, don_vi, so_luong, tong_gia_ban, ten_nhan_vien")
+          .eq("so_hd", contract.so_hd)
+          .order("ngay_tai_lieu", { ascending: false })
+          .order("so_tai_lieu", { ascending: true })
+          .order("id", { ascending: true })
+          .range(from, from + PAGE - 1);
+        if (error) return { ok: false, error: error.message };
+        for (const r of (data || []) as any[]) lines.push({ ...r, in_contract: itemCodes.has(r.ma_chung) });
+        if (!data || data.length < PAGE) break;
+      }
+
+      return { ok: true, so_hd: contract.so_hd, lines };
+    }
+
     // ── export-contracts ─────────────────────────────────────────────────
     case "export-contracts": {
       const { mien, bu, nhom_sp, status } = payload || {};

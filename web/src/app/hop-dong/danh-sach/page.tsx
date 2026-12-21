@@ -4,8 +4,9 @@ import { useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useState } from "react";
 import { AppShell, LoadingBlock, RefreshingBar } from "@/components/AppShell";
 import { ContractFilters } from "@/components/ContractFilters";
+import { ContractInvoicesModal } from "@/components/ContractInvoicesModal";
 import { Badge, DaysBadge, NhomBadge, StatusTabs, UsageBar } from "@/components/contractUi";
-import { AlertTriangle, ChevronLeft, ChevronRight, Download } from "@/components/icons";
+import { AlertTriangle, ChevronLeft, ChevronRight, Download, Receipt } from "@/components/icons";
 import { PageLink } from "@/components/PageLink";
 import { SearchBox } from "@/components/SearchBox";
 import { api, errorMessage } from "@/lib/api";
@@ -121,6 +122,8 @@ function ContractListView() {
 
 function ContractRows({ rows }: { rows: Contract[] }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
+  /** Contract whose invoices are shown in the dialog. */
+  const [invoicesOf, setInvoicesOf] = useState<Contract | null>(null);
   const toggle = (maHd: string) =>
     setOpen((prev) => {
       const next = new Set(prev);
@@ -153,8 +156,24 @@ function ContractRows({ rows }: { rows: Contract[] }) {
                 <ChevronRight size={14} className={`mt-0.5 transition-transform ${isOpen ? "rotate-90" : ""}`} />
               </td>
               <td className="whitespace-nowrap px-3 py-2">
-                <div className="font-medium text-slate-800">{c.so_hd || "—"}</div>
-                <div className="text-[11px] text-slate-400">{c.ma_hd}</div>
+                <div className="flex items-start gap-2">
+                  <div>
+                    <div className="font-medium text-slate-800">{c.so_hd || "—"}</div>
+                    <div className="text-[11px] text-slate-400">{c.ma_hd}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setInvoicesOf(c);
+                    }}
+                    title="Xem các hóa đơn đã bán theo hợp đồng này"
+                    className="ml-auto flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                  >
+                    <Receipt size={12} />
+                    Hóa đơn
+                  </button>
+                </div>
               </td>
               <td className="max-w-72 px-3 py-2">
                 <div className="line-clamp-1 text-slate-800" title={c.ten_kh ?? ""}>
@@ -192,6 +211,8 @@ function ContractRows({ rows }: { rows: Contract[] }) {
           </Fragment>
         );
       })}
+      {/* A portal: clicks inside it bubble through tbody, not through a row's toggle. */}
+      <ContractInvoicesModal contract={invoicesOf} onClose={() => setInvoicesOf(null)} />
     </tbody>
   );
 }

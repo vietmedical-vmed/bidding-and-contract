@@ -49,3 +49,8 @@ export const Settings = icon([
   "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
 ]);
 export const Download = icon(["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "m7 10 5 5 5-5", "M12 15V3"]);
+export const Receipt = icon([
+  "M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z",
+  "M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8",
+  "M12 17.5v-11",
+]);

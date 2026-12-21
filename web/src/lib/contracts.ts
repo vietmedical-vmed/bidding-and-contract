@@ -58,6 +58,27 @@ export type ContractList = { data: Contract[]; total: number; bu_list: string[];
 
 export type ContractDetail = { contract: Contract; items: ContractItem[]; fy_list: { fy: number; label: string }[] };
 
+/** An invoice line (hoa_don_bovattu row) sold under a contract; from contract-invoices. */
+export type InvoiceLine = {
+  id: number;
+  ngay_tai_lieu: string | null;
+  /** Invoice number. */
+  so_tai_lieu: string | null;
+  so_eo: string | null;
+  ma_chung: string | null;
+  ma_vat_tu: string | null;
+  san_pham: string | null;
+  ten_vat_tu: string | null;
+  don_vi: string | null;
+  so_luong: number | null;
+  tong_gia_ban: number | null;
+  ten_nhan_vien: string | null;
+  /** The line's ma_chung is one of the contract's items (else it counts in no item's sales). */
+  in_contract: boolean;
+};
+
+export type ContractInvoices = { so_hd: string | null; lines: InvoiceLine[] };
+
 /** The regions contract_contracts uses. */
 export const MIEN_OPTIONS = ["Miền Bắc", "Miền Nam"];
 
