@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useState } from "react";
 import { AppShell, LoadingBlock, RefreshingBar } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthGate";
+import { Badge } from "@/components/contractUi";
 import { ChevronLeft, ChevronRight } from "@/components/icons";
 import { PageLink } from "@/components/PageLink";
 import { SearchBox } from "@/components/SearchBox";
@@ -203,6 +204,9 @@ function OpenGroups({
   const sel = rows.find((g) => keyOf(g) === selKey) ?? rows[0] ?? null;
   const pages = list.data ? Math.max(1, Math.ceil(list.data.total / PAGE_SIZE)) : 1;
 
+  // Only these categories have a contract whose term can be shown.
+  const hasContract = loai === "ngoai_hd" || loai === "khong_ma_chung";
+
   if (!list.data) return <LoadingBlock error={list.error} />;
 
   const th = "px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500";
@@ -211,21 +215,22 @@ function OpenGroups({
       <section className="min-w-0 flex-[999_1_640px] overflow-hidden rounded-lg border border-slate-200 bg-white">
         {list.loading && <RefreshingBar />}
         <div className="scroll-shadow overflow-x-auto">
-          <table className="w-full min-w-[860px] border-collapse text-[13px]">
+          <table className="w-full min-w-[960px] border-collapse text-[13px]">
             <thead>
               <tr className="bg-slate-50">
-                <th className={`${th} w-[26%] text-left`}>{cat.col1}</th>
-                <th className={`${th} w-[24%] text-left`}>{cat.col2}</th>
+                <th className={`${th} w-[24%] text-left`}>{cat.col1}</th>
+                <th className={`${th} w-[22%] text-left`}>{cat.col2}</th>
+                {hasContract && <th className={`${th} text-left`}>Hiệu lực HĐ</th>}
                 <th className={`${th} text-right`}>Hóa đơn</th>
                 <th className={`${th} text-right`}>SL</th>
                 <th className={`${th} text-right`}>Thành tiền</th>
-                <th className={`${th} w-[23%] text-left`}>Gợi ý kiểm tra</th>
+                <th className={`${th} w-[20%] text-left`}>Gợi ý kiểm tra</th>
               </tr>
             </thead>
             <tbody>
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-3 py-10 text-center text-slate-400">
+                  <td colSpan={hasContract ? 7 : 6} className="px-3 py-10 text-center text-slate-400">
                     {q ? "Không có nhóm nào khớp từ khóa" : "Không còn nhóm nào cần xử lý"}
                   </td>
                 </tr>
@@ -246,6 +251,11 @@ function OpenGroups({
                       <div className="text-slate-900">{c2}</div>
                       <div className="mt-0.5 text-[12px] text-slate-500">{c2s}</div>
                     </td>
+                    {hasContract && (
+                      <td className={td}>
+                        <ContractValidity group={g} />
+                      </td>
+                    )}
                     <td className={`${td} text-right tabular-nums`}>{fmtInt(g.so_hoa_don)}</td>
                     <td className={`${td} text-right tabular-nums`}>{fmtInt(Number(g.so_luong))}</td>
                     <td className={`${td} whitespace-nowrap text-right font-semibold tabular-nums`}>{fmtShortMoney(g.tong_gia_ban)}</td>
@@ -275,6 +285,29 @@ function OpenGroups({
       </section>
 
       {sel && <DetailPanel key={`${keyOf(sel)}#${version}`} group={sel} onSaved={onSaved} />}
+    </div>
+  );
+}
+
+/** Whether the group's contract is still in force, and whether it sold after the contract ended. */
+function ContractValidity({ group }: { group: OutsideGroup }) {
+  const end = group.contract?.thoi_han?.slice(0, 10);
+  if (!end) return <span className="text-slate-400">—</span>;
+  const today = new Date().toLocaleDateString("sv-SE"); // yyyy-mm-dd, local day
+  const expired = end < today;
+  const soldAfter = !!group.den_ngay && group.den_ngay.slice(0, 10) > end;
+  return (
+    <div className="whitespace-nowrap">
+      <Badge tone={expired ? "grey" : "blue"}>{expired ? "Hết hạn" : "Còn hạn"}</Badge>
+      <div className="mt-0.5 text-[12px] text-slate-500">
+        {expired ? "" : "đến "}
+        {fmtDate(end)}
+      </div>
+      {soldAfter && (
+        <div className="text-[12px] text-amber-700" title="Nhóm có hóa đơn ghi ngày sau ngày hợp đồng hết hạn">
+          Bán sau ngày hết hạn
+        </div>
+      )}
     </div>
   );
 }
