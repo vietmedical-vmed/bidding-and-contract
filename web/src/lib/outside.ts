@@ -80,6 +80,9 @@ export type OutsideContract = {
   so_hd: string | null;
   ma_kh?: string | null;
   ten_kh?: string | null;
+  /** The contract's own customer; ma_kh / ten_kh are its head office. */
+  ma_kh_goc?: string | null;
+  ten_kh_goc?: string | null;
   ngay_ky: string | null;
   thoi_han: string | null;
 };

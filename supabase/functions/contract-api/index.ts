@@ -332,8 +332,8 @@ async function contractsByMaHd(admin: SupabaseClient, maHds: (string | null)[]):
   const out: Record<string, any> = {};
   for (let i = 0; i < list.length; i += 100) {
     const { data } = await admin
-      .schema("app_contract").from("contract_contracts")
-      .select("ma_hd, so_hd, ma_kh, ten_kh, ngay_ky, thoi_han, mien")
+      .schema("app_contract").from("contract_contracts_gop")
+      .select("ma_hd, so_hd, ma_kh, ten_kh, ngay_ky, thoi_han, mien, ma_kh_goc, ten_kh_goc")
       .in("ma_hd", list.slice(i, i + 100));
     for (const c of data || []) out[c.ma_hd] = c;
   }
@@ -375,7 +375,9 @@ async function handleOutside(action: string, payload: any, session: Session, adm
       const words = String(search).toLowerCase().split(/\s+/).filter(Boolean);
       const shown = groups
         .filter((g) => {
-          const text = [g.so_hd, g.ma_hd, g.ma_hd_hoa_don, g.ma_kh, g.ten_kh, g.ma_chung, g.san_pham, g.nhom_san_pham, g.key1, g.key2]
+          const c = cMap[g.ma_hd];
+          const text = [g.so_hd, g.ma_hd, g.ma_hd_hoa_don, g.ma_kh, g.ten_kh, g.ma_chung, g.san_pham, g.nhom_san_pham, g.key1, g.key2,
+            c?.ma_kh, c?.ten_kh, c?.ma_kh_goc, c?.ten_kh_goc]
             .filter(Boolean).join(" ").toLowerCase();
           if (!words.every((w) => text.includes(w))) return false;
           if (validity === "con_han") return isExpired(g) === false;
@@ -404,16 +406,23 @@ async function handleOutside(action: string, payload: any, session: Session, adm
           .order("ngay_tai_lieu", { ascending: false }).order("id", { ascending: true })
           .range(from, to));
       const maHd = loai === "ngoai_hd" || loai === "khong_ma_chung" ? key1 : null;
-      const maKh = lines[0]?.ma_kh ?? null;
+      // Contracts of the whole hospital: a branch's invoice may belong to a head office contract.
+      let maKh: string | null = lines[0]?.ma_kh ?? null;
+      if (maKh) {
+        const { data: head, error } = await admin.schema("app_contract")
+          .rpc("fn_ma_kh_gop", { p_ma_kh: maKh, p_tu: lines[lines.length - 1].ngay_tai_lieu, p_den: lines[0].ngay_tai_lieu });
+        if (error) return { ok: false, error: error.message };
+        maKh = head ?? maKh;
+      }
       const [contract, items, candidates] = await Promise.all([
         maHd
-          ? admin.schema("app_contract").from("contract_contracts").select("ma_hd, so_hd, ma_kh, ten_kh, ngay_ky, thoi_han, mien").eq("ma_hd", maHd).maybeSingle()
+          ? admin.schema("app_contract").from("contract_contracts_gop").select("ma_hd, so_hd, ma_kh, ten_kh, ngay_ky, thoi_han, mien, ma_kh_goc, ten_kh_goc").eq("ma_hd", maHd).maybeSingle()
           : Promise.resolve({ data: null }),
         maHd
           ? admin.schema("app_contract").from("contract_items_remaining_view").select("id, ma_chung, ma_ncc, ten_hang_hoa, so_luong_hd, so_luong_con_lai, don_gia").eq("ma_hd", maHd).order("id", { ascending: true })
           : Promise.resolve({ data: [] }),
         maKh
-          ? admin.schema("app_contract").from("contract_contracts").select("ma_hd, so_hd, ngay_ky, thoi_han").eq("ma_kh", maKh).order("ngay_ky", { ascending: false, nullsFirst: false }).limit(30)
+          ? admin.schema("app_contract").from("contract_contracts_gop").select("ma_hd, so_hd, ma_kh, ten_kh, ngay_ky, thoi_han, ma_kh_goc, ten_kh_goc").eq("ma_kh", maKh).order("ngay_ky", { ascending: false, nullsFirst: false }).limit(30)
           : Promise.resolve({ data: [] }),
       ]);
       return {
@@ -640,7 +649,7 @@ async function handleAction(
         if (s) {
           const words = s.split(/\s+/).filter(w => w.length > 0);
           for (const w of words) {
-            q = q.or(`ma_hd.ilike.%${w}%,so_hd.ilike.%${w}%,ten_kh.ilike.%${w}%,ma_kh.ilike.%${w}%`);
+            q = q.or(`ma_hd.ilike.%${w}%,so_hd.ilike.%${w}%,ten_kh.ilike.%${w}%,ma_kh.ilike.%${w}%,ten_kh_goc.ilike.%${w}%,ma_kh_goc.ilike.%${w}%`);
           }
         }
       }
@@ -659,7 +668,7 @@ async function handleAction(
       if (!ma_hd) return { ok: false, error: "missing ma_hd" };
 
       const { data: contract, error: cErr } = await admin
-        .schema("app_contract").from("contract_contracts")
+        .schema("app_contract").from("contract_contracts_gop")
         .select("*")
         .eq("ma_hd", ma_hd)
         .maybeSingle();

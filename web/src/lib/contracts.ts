@@ -4,8 +4,12 @@
 export type Contract = {
   ma_hd: string;
   so_hd: string | null;
+  /** Head office when the contract is a branch's (pairs declared in sale-target). */
   ma_kh: string | null;
   ten_kh: string | null;
+  /** Code and name written on the contract itself. */
+  ma_kh_goc?: string | null;
+  ten_kh_goc?: string | null;
   loai_bv: string | null;
   mien: string | null;
   ngay_ky: string | null;
@@ -131,6 +135,12 @@ export function fmtDate(v: string | null | undefined): string {
 
 export function fmtMoney(n: number | null | undefined): string {
   return n ? `${n.toLocaleString("vi-VN")} đ` : "—";
+}
+
+/** "Chi nhánh: name (code)" when the contract is a branch's shown under its head office, else null. */
+export function branchLabel(c: Partial<Pick<Contract, "ma_kh" | "ma_kh_goc" | "ten_kh_goc">>): string | null {
+  if (!c.ma_kh_goc || c.ma_kh_goc === c.ma_kh) return null;
+  return `Chi nhánh: ${c.ten_kh_goc || "—"} (${c.ma_kh_goc})`;
 }
 
 /** Order of the items inside a contract: common code A→Z (items without one last), then supplier code. */

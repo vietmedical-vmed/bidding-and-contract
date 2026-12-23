@@ -10,7 +10,7 @@ import { PageLink } from "@/components/PageLink";
 import { SearchBox } from "@/components/SearchBox";
 import { api, errorMessage } from "@/lib/api";
 import { fmtInt } from "@/lib/bids";
-import { fmtDate, fmtMoney } from "@/lib/contracts";
+import { branchLabel, fmtDate, fmtMoney } from "@/lib/contracts";
 import {
   ACTION_LABEL,
   fmtShortMoney,
@@ -377,6 +377,9 @@ function DetailPanel({ group, onSaved }: { group: OutsideGroup; onSaved: () => v
   if (group.loai === "ngoai_hd" || group.loai === "khong_ma_chung") {
     facts.push(["Mã HĐ", group.key1]);
     if (d?.contract) facts.push(["Hiệu lực", `${fmtDate(d.contract.ngay_ky)} → ${fmtDate(d.contract.thoi_han)}`]);
+    if (d?.contract?.ma_kh_goc && d.contract.ma_kh_goc !== d.contract.ma_kh) {
+      facts.push(["Chi nhánh ký HĐ", `${d.contract.ten_kh_goc || "—"} (${d.contract.ma_kh_goc})`]);
+    }
   }
   if (group.loai === "so_hd_chua_co") facts.push(["Mã HĐ trên hóa đơn", group.ma_hd_hoa_don || "—"], ["Mã khách hàng", group.ma_kh || "—"]);
   if (group.loai === "khong_so_hd") facts.push(["Mã khách hàng", group.key1], ["Sản phẩm bán nhiều nhất", group.san_pham || "—"]);
@@ -561,6 +564,7 @@ function AdjustForm({
                 <span className="block text-slate-500">
                   {c.ma_hd} · Ký {fmtDate(c.ngay_ky)} · hết hạn {fmtDate(c.thoi_han)}
                 </span>
+                {branchLabel(c) && <span className="block text-slate-500">{branchLabel(c)}</span>}
               </PickRow>
             ))}
           </Picker>

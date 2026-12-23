@@ -13,6 +13,7 @@ import { api, errorMessage } from "@/lib/api";
 import { fmtInt } from "@/lib/bids";
 import { downloadContractsXlsx, type ExportFy, type ExportRow } from "@/lib/contractExport";
 import {
+  branchLabel,
   compareItems,
   fmtDate,
   fmtMoney,
@@ -183,6 +184,11 @@ function ContractRows({ rows }: { rows: Contract[] }) {
                   {c.ma_kh}
                   {c.loai_bv && <Badge tone={c.loai_bv === "Công" ? "blue" : "grey"}>{c.loai_bv}</Badge>}
                 </div>
+                {branchLabel(c) && (
+                  <div className="line-clamp-1 text-[11px] text-slate-500" title={branchLabel(c) ?? ""}>
+                    {branchLabel(c)}
+                  </div>
+                )}
               </td>
               <td className="whitespace-nowrap px-3 py-2 text-slate-600">{c.mien || "—"}</td>
               <td className="max-w-64 px-3 py-2">

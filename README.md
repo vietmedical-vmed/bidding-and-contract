@@ -112,6 +112,7 @@ Theo dõi hợp đồng trúng thầu ngoại khoa (BU `CH&CS`, `CTTM & CTUT`, `
 - `contract_items`: hàng hóa trong hợp đồng (mã chung, tên, số lượng, đơn giá).
 - `contract_alert_config`: ngưỡng cảnh báo (số ngày trước hạn, % đã dùng).
 - `contract_expiry_view`: số ngày còn lại và nhóm trạng thái của từng hợp đồng.
+- `contract_contracts_gop`: hợp đồng với mã và tên khách hàng gộp chi nhánh về trụ sở. Cặp chi nhánh, trụ sở khai báo ở app Kế hoạch kinh doanh (`app_sale.kh_tru_so`); app này chỉ đọc. `ma_kh_goc` / `ten_kh_goc` giữ khách hàng ghi trên hợp đồng.
 - `contract_items_remaining_view`: số lượng còn lại = số lượng HĐ − đã bán (đã bán đọc thẳng từ `app_contract.hoa_don_bovattu`).
 
 ## SQL
