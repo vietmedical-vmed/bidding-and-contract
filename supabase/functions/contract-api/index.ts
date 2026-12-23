@@ -795,8 +795,7 @@ async function handleAction(
       let q = admin
         .schema("app_contract").from("contract_expiry_view")
         .select("*")
-        .eq("is_ngoai_khoa", true)
-        .limit(5000);
+        .eq("is_ngoai_khoa", true);
 
       if (perm.filterMien) q = q.in("mien", perm.filterMien);
       if (mien) q = q.eq("mien", mien);
@@ -807,20 +806,32 @@ async function handleAction(
       else if (status === "sap_het") q = q.lt("ngay_ky", fyStart).gte("thoi_han", today).lte("thoi_han", fyEnd);
       else if (status === "het_han") q = q.lt("ngay_ky", fyStart).gte("thoi_han", fyStart).lt("thoi_han", today);
 
-      q = q.order("ten_kh").order("ngay_ky");
+      q = q.order("ten_kh").order("ngay_ky").order("ma_hd");
 
-      const { data: contracts, error: cErr } = await q;
-      if (cErr) return { ok: false, error: cErr.message };
-      if (!contracts?.length) return { ok: true, rows: [] };
+      const PAGE = 1000; // PostgREST max_rows
+      const contracts: any[] = [];
+      for (let from = 0; ; from += PAGE) {
+        const { data, error } = await q.range(from, from + PAGE - 1);
+        if (error) return { ok: false, error: error.message };
+        contracts.push(...(data || []));
+        if (!data || data.length < PAGE) break;
+      }
+      if (!contracts.length) return { ok: true, rows: [] };
 
       const maHdList = contracts.map((c: any) => c.ma_hd);
       const allItems: any[] = [];
       for (let i = 0; i < maHdList.length; i += 50) {
-        const { data } = await admin
-          .schema("app_contract").from("contract_items_remaining_view")
-          .select("*")
-          .in("ma_hd", maHdList.slice(i, i + 50));
-        if (data) allItems.push(...data);
+        for (let from = 0; ; from += PAGE) {
+          const { data, error } = await admin
+            .schema("app_contract").from("contract_items_remaining_view")
+            .select("*")
+            .in("ma_hd", maHdList.slice(i, i + 50))
+            .order("id", { ascending: true })
+            .range(from, from + PAGE - 1);
+          if (error) return { ok: false, error: error.message };
+          allItems.push(...(data || []));
+          if (!data || data.length < PAGE) break;
+        }
       }
 
       const chungMap = await getNhomByMaChung(admin, allItems.map((it: any) => it.ma_chung));
@@ -829,7 +840,6 @@ async function handleAction(
       // Sold quantity per fiscal year, keyed so_hd → variant → fy (same numbers as contract-detail).
       const soHdList = [...new Set(contracts.map((c: any) => c.so_hd).filter(Boolean))] as string[];
       const fySold: Record<string, Record<string, Record<number, number>>> = {};
-      const PAGE = 1000; // PostgREST max_rows
       for (let i = 0; i < soHdList.length; i += 200) {
         const batch = soHdList.slice(i, i + 200);
         for (let from = 0; ; from += PAGE) {
