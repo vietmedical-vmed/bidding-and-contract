@@ -2,6 +2,8 @@
 // workbook contract-management produced (formulas for status and remaining quota),
 // plus one "Bán FYxx" column per fiscal year, as in the expanded rows of the list page.
 
+import { compareItems } from "./contracts";
+
 export type ExportRow = {
   loai_bv: string;
   ten_kh: string | null;
@@ -44,6 +46,18 @@ function colLetter(n: number): string {
   return s;
 }
 
+/** Rows grouped by contract, contracts in the order they first appear, items in compareItems order. */
+export function sortExportRows(rows: ExportRow[]): ExportRow[] {
+  const groups = new Map<string, ExportRow[]>();
+  for (const r of rows) {
+    const key = JSON.stringify([r.ten_kh, r.so_hd, r.ngay_ky, r.thoi_han]);
+    const group = groups.get(key);
+    if (group) group.push(r);
+    else groups.set(key, [r]);
+  }
+  return [...groups.values()].flatMap((g) => g.sort(compareItems));
+}
+
 export async function downloadContractsXlsx(rows: ExportRow[], fyList: ExportFy[] = []) {
   const ExcelJS = (await import("exceljs")).default; // ~1 MB, loaded only when exporting
   const wb = new ExcelJS.Workbook();
@@ -74,7 +88,7 @@ export async function downloadContractsXlsx(rows: ExportRow[], fyList: ExportFy[
     cell.border = border;
   });
 
-  rows.forEach((r, i) => {
+  sortExportRows(rows).forEach((r, i) => {
     const n = i + 2;
     const row = ws.addRow([
       r.loai_bv || "", r.ten_kh || "", r.so_hd || "",

@@ -13,13 +13,13 @@ import { api, errorMessage } from "@/lib/api";
 import { fmtInt } from "@/lib/bids";
 import { downloadContractsXlsx, type ExportFy, type ExportRow } from "@/lib/contractExport";
 import {
+  compareItems,
   fmtDate,
   fmtMoney,
   IMPLANT_HINT,
   isImplant,
   parseContractFilters,
   STATUSES,
-  usedPct,
   type Contract,
   type ContractDetail,
   type ContractList,
@@ -235,13 +235,7 @@ function ContractItems({ maHd }: { maHd: string }) {
   const detail = useApi<ContractDetail>("contract-detail", { ma_hd: maHd }, "contract");
   const d = detail.data;
   const fyList = d?.fy_list ?? [];
-  // Most used first, then by supplier code; IMPLANT rows (no usage known) last.
-  const items = [...(d?.items ?? [])].sort(
-    (a, b) =>
-      Number(isImplant(a)) - Number(isImplant(b)) ||
-      (usedPct(b) ?? 0) - (usedPct(a) ?? 0) ||
-      (a.ma_ncc ?? "").localeCompare(b.ma_ncc ?? ""),
-  );
+  const items = [...(d?.items ?? [])].sort(compareItems);
 
   const implantRows = items.filter(isImplant).length;
 

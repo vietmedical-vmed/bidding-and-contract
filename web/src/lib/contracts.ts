@@ -132,3 +132,15 @@ export function fmtDate(v: string | null | undefined): string {
 export function fmtMoney(n: number | null | undefined): string {
   return n ? `${n.toLocaleString("vi-VN")} đ` : "—";
 }
+
+/** Order of the items inside a contract: common code A→Z (items without one last), then supplier code. */
+export function compareItems(
+  a: Pick<ContractItem, "ma_chung" | "ma_ncc">,
+  b: Pick<ContractItem, "ma_chung" | "ma_ncc">,
+): number {
+  return (
+    Number(!a.ma_chung) - Number(!b.ma_chung) ||
+    (a.ma_chung ?? "").localeCompare(b.ma_chung ?? "") ||
+    (a.ma_ncc ?? "").localeCompare(b.ma_ncc ?? "")
+  );
+}
