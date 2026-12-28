@@ -157,6 +157,18 @@ async function getQuantityAlerts(
   return out.sort((a, b) => b.pct_used - a.pct_used);
 }
 
+/** Today in Vietnam (UTC+7) as yyyy-mm-dd; the server clock is UTC, a day behind until 7 am. */
+function vnToday(): string {
+  return new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
+}
+
+/** Vietnam today and the bounds of its fiscal year (April → March). */
+function vnFiscalYear() {
+  const today = vnToday();
+  const year = Number(today.slice(0, 4)) - (today.slice(5, 7) >= "04" ? 0 : 1);
+  return { today, fyStart: `${year}-04-01`, fyEnd: `${year + 1}-03-31` };
+}
+
 let _nhomSpCache: { data: string[]; ts: number } | null = null;
 const NHOM_SP_CACHE_TTL = 300000;
 
@@ -366,7 +378,7 @@ async function handleOutside(action: string, payload: any, session: Session, adm
       const groups = await readAll((from, to) => admin.rpc("fn_outside_groups", { p_loai: loai }).range(from, to));
       // Contracts of every group: the validity filter needs their end dates.
       const cMap = await contractsByMaHd(admin, groups.map((g) => g.ma_hd));
-      const today = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10); // Vietnam day
+      const today = vnToday();
       const isExpired = (g: any) => {
         const end = cMap[g.ma_hd]?.thoi_han;
         return end ? String(end).slice(0, 10) < today : null;
@@ -617,12 +629,7 @@ async function handleAction(
       }
 
       // Fiscal year boundaries (April → March)
-      const now = new Date();
-      const mon = now.getMonth() + 1;
-      const yr = now.getFullYear();
-      const fyStart = mon >= 4 ? `${yr}-04-01` : `${yr - 1}-04-01`;
-      const fyEnd = mon >= 4 ? `${yr + 1}-03-31` : `${yr}-03-31`;
-      const today = now.toISOString().slice(0, 10);
+      const { today, fyStart, fyEnd } = vnFiscalYear();
 
       let q = admin
         .schema("app_contract").from("contract_expiry_view")
@@ -775,12 +782,7 @@ async function handleAction(
     case "export-contracts": {
       const { mien, bu, nhom_sp, status } = payload || {};
 
-      const now = new Date();
-      const mon = now.getMonth() + 1;
-      const yr = now.getFullYear();
-      const fyStart = mon >= 4 ? `${yr}-04-01` : `${yr - 1}-04-01`;
-      const fyEnd = mon >= 4 ? `${yr + 1}-03-31` : `${yr}-03-31`;
-      const today = now.toISOString().slice(0, 10);
+      const { today, fyStart, fyEnd } = vnFiscalYear();
 
       let filterMaHds: string[] | null = null;
       if (bu) {
@@ -930,7 +932,7 @@ async function handleAction(
       const warnDays = cfg.contract_warn_days || [30, 15];
       const qtyPct = cfg.quantity_warn_pct ?? 80;
       const maxWarn = Math.max(...warnDays);
-      const todayStr = new Date().toISOString().slice(0, 10);
+      const todayStr = vnToday();
 
       // Run expiry + quantity queries in parallel
       let eq = admin
@@ -960,12 +962,7 @@ async function handleAction(
       const { mien, bu, nhom_sp } = payload || {};
 
       // Fiscal year boundaries (April → March)
-      const now = new Date();
-      const month = now.getMonth() + 1;
-      const year = now.getFullYear();
-      const fyStart = month >= 4 ? `${year}-04-01` : `${year - 1}-04-01`;
-      const fyEnd = month >= 4 ? `${year + 1}-03-31` : `${year}-03-31`;
-      const today = now.toISOString().slice(0, 10);
+      const { today, fyStart, fyEnd } = vnFiscalYear();
 
       // Phase 1: run independent queries in parallel
       const [cfgResult, buMaHds, nhomMaHds, buListRes, nhomSpList, lastInvRes] = await Promise.all([
