@@ -163,12 +163,11 @@ const NHOM_SP_CACHE_TTL = 300000;
 async function getNhomSpList(admin: SupabaseClient, bu?: string): Promise<string[]> {
   if (!bu && _nhomSpCache && Date.now() - _nhomSpCache.ts < NHOM_SP_CACHE_TTL) return _nhomSpCache.data;
   const buFilter = bu ? [bu] : NGOAI_KHOA_BUS;
-  const [vtRes, boRes] = await Promise.all([
-    admin.schema("shared").from("dm_vat_tu").select("nhom_san_pham").not("nhom_san_pham", "is", null).in("bu", buFilter).limit(5000),
-    admin.schema("shared").from("dm_bo_vat_tu").select("nhom_san_pham").not("nhom_san_pham", "is", null).in("bu", buFilter).limit(5000),
-  ]);
-  const all = [...(vtRes.data || []), ...(boRes.data || [])].map((r: any) => r.nhom_san_pham).filter(Boolean);
-  const result = [...new Set(all)].sort();
+  // The group catalogue, not the item tables: those have over 1000 rows, and foreign keys keep
+  // every group used there in the catalogue.
+  const { data, error } = await admin.schema("shared").from("dm_nhom_san_pham").select("nhom_san_pham").in("bu", buFilter);
+  if (error) throw new Error(error.message);
+  const result = [...new Set((data || []).map((r: any) => r.nhom_san_pham).filter(Boolean))].sort();
   if (!bu) _nhomSpCache = { data: result, ts: Date.now() };
   return result;
 }
@@ -997,13 +996,15 @@ async function handleAction(
       }
 
       // Phase 2: run data queries in parallel (all deps resolved)
-      let allQ = admin.schema("app_contract").from("contract_expiry_view")
-        .select("ma_hd, ngay_ky, thoi_han")
-        .eq("is_ngoai_khoa", true)
-        .or(`and(thoi_han.gte.${fyStart},ngay_ky.lt.${fyStart}),ngay_ky.gte.${fyStart}`)
-        .limit(5000);
-      if (perm.filterMien) allQ = allQ.in("mien", perm.filterMien);
-      if (mien) allQ = allQ.eq("mien", mien);
+      const allQ = readAll((from, to) => {
+        let q = admin.schema("app_contract").from("contract_expiry_view")
+          .select("ma_hd, ngay_ky, thoi_han")
+          .eq("is_ngoai_khoa", true)
+          .or(`and(thoi_han.gte.${fyStart},ngay_ky.lt.${fyStart}),ngay_ky.gte.${fyStart}`);
+        if (perm.filterMien) q = q.in("mien", perm.filterMien);
+        if (mien) q = q.eq("mien", mien);
+        return q.order("ma_hd").range(from, to);
+      });
 
       let eq = admin
         .schema("app_contract").from("contract_expiry_view")
@@ -1016,7 +1017,7 @@ async function handleAction(
       if (perm.filterMien) eq = eq.in("mien", perm.filterMien);
       if (mien) eq = eq.eq("mien", mien);
 
-      const [allContractsRes, rawExpiryRes, quantityAlerts] = await Promise.all([
+      const [allContracts, rawExpiryRes, quantityAlerts] = await Promise.all([
         allQ,
         eq,
         getQuantityAlerts(admin, {
@@ -1027,12 +1028,11 @@ async function handleAction(
           maHds: filterMaHdSet ? [...filterMaHdSet] : null,
         }),
       ]);
-      const allContracts = allContractsRes.data;
       const rawExpiry = rawExpiryRes.data;
 
       // KPI counts
       let conHan = 0, sapHet = 0, hetHan = 0, kyMoi = 0;
-      for (const c of allContracts || []) {
+      for (const c of allContracts) {
         if (filterMaHdSet && !filterMaHdSet.has(c.ma_hd)) continue;
         if (c.ngay_ky && c.ngay_ky >= fyStart) {
           kyMoi++;
