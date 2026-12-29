@@ -116,7 +116,7 @@ function LoginGate() {
                 type="password"
                 value={newPw}
                 onChange={(e) => setNewPw(e.target.value)}
-                placeholder="Mật khẩu mới (tối thiểu 6 ký tự)"
+                placeholder="Mật khẩu mới (tối thiểu 8 ký tự)"
                 autoComplete="new-password"
                 className={inputClass}
               />

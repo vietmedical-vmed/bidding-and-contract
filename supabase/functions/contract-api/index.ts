@@ -565,39 +565,6 @@ async function handleAction(
       };
     }
 
-    // ── change-password ──────────────────────────────────────────────────
-    case "change-password": {
-      const { old_password, new_password } = payload || {};
-      if (!old_password || !new_password) return { ok: false, error: "missing_fields" };
-
-      const sha256Hex = async (text: string) => {
-        const buf = await crypto.subtle.digest("SHA-256", enc.encode(text));
-        return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
-      };
-
-      const { data: user } = await admin
-        .schema("shared").from("users")
-        .select("password_hash, salt")
-        .eq("username", session.username)
-        .maybeSingle();
-      if (!user) return { ok: false, error: "not_found" };
-
-      const toHash = user.salt ? (user.salt + ":" + old_password) : old_password;
-      const inputHash = await sha256Hex(toHash);
-      if (inputHash.toLowerCase() !== String(user.password_hash).toLowerCase()) {
-        return { ok: false, error: "invalid" };
-      }
-
-      if (String(new_password).length < 6) return { ok: false, error: "weak_password" };
-      const newHash = await sha256Hex(user.salt ? (user.salt + ":" + new_password) : new_password);
-      const { error } = await admin
-        .schema("shared").from("users")
-        .update({ password_hash: newHash })
-        .eq("username", session.username);
-      if (error) return { ok: false, error: "update_failed" };
-      return { ok: true, changed: true };
-    }
-
     // ── list-contracts ───────────────────────────────────────────────────
     case "list-contracts": {
       const { search, mien, bu, nhom_sp, status, page = 1, page_size = 50 } = payload || {};

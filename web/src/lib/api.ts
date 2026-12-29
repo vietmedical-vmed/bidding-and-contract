@@ -127,7 +127,7 @@ export function api<T>(action: string, payload: Record<string, unknown> = {}, se
 export function errorMessage(err: unknown): string {
   const m = String(err instanceof Error ? err.message : err).toLowerCase();
   if (m.includes("invalid") || m.includes("not found")) return "Sai tài khoản hoặc mật khẩu";
-  if (m.includes("weak_password")) return "Mật khẩu mới tối thiểu 6 ký tự";
+  if (m.includes("weak_password")) return "Mật khẩu mới tối thiểu 8 ký tự";
   if (m.includes("same_password")) return "Mật khẩu mới phải khác mật khẩu cũ";
   if (m.includes("unauthorized")) return "Phiên hết hạn, vui lòng đăng nhập lại";
   if (m.includes("timeout")) return "Máy chủ phản hồi quá lâu, vui lòng bấm Reload";

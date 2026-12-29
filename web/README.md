@@ -19,7 +19,7 @@ Bộ lọc của mỗi module nằm trên URL (`?bu=...&nhom=...`), nên có th�
 
 Cách làm giống `ccdc-management` và `sale-target`:
 
-- **`bidding-login`** (Edge Function): đọc bảng `shared.users`, kiểm tra mật khẩu `SHA-256(salt:pw)`, rồi phát token HMAC ký bằng `TOKEN_SECRET`. `TOKEN_SECRET` dùng chung cho mọi app trong project, nên người dùng đăng nhập bằng tài khoản đã có.
+- **`bidding-login`** (Edge Function): đọc bảng `shared.users`, kiểm tra mật khẩu bằng hàm database `shared.kiem_tra_mat_khau`, rồi phát token HMAC ký bằng `TOKEN_SECRET`. `TOKEN_SECRET` dùng chung cho mọi app trong project, nên người dùng đăng nhập bằng tài khoản đã có.
 - **`bidding-api`** (Edge Function): kiểm tra token, kiểm tra `active`, rồi gọi `bid_kpi`, `bid_filter_options` và `bid_items` bằng service role. Hàm hỗ trợ các action `whoami`, `filter-options`, `dashboard`, `items`.
 - **`contract-api`** (Edge Function): cùng cách kiểm tra token. Không cần đăng nhập riêng, vì token của `bidding-login` cũng ký bằng `TOKEN_SECRET`.
 - Quyền xem dữ liệu thầu:
